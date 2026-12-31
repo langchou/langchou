@@ -1,0 +1,43 @@
+name: Update the numbers on the card
+
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update stars and merged pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOGIN: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          stars=$(gh api --paginate "users/$LOGIN/repos?type=owner&per_page=100" \
+            --jq '.[] | select(.fork or .private | not) | .stargazers_count')
+          prs=$(gh api --paginate -X GET search/issues -f per_page=100 \
+            -f q="is:pr is:merged is:public author:$LOGIN -user:$LOGIN" --jq '.items[].repository_url')
+          # An empty answer means something went wrong. Keep the old numbers.
+          [ -n "$stars" ] && [ -n "$prs" ]
+
+          repos=$(wc -l <<< "$stars")
+          total=$(paste -sd+ <<< "$stars" | bc)
+          merged=$(wc -l <<< "$prs")
+          projects=$(sort -u <<< "$prs" | wc -l)
+          echo "$total stars, $repos repos, $merged merged pull requests, $projects projects"
+
+          sed -Ei "s/[0-9]+ on [0-9]+ public repos/$total on $repos public repos/
+                   s/[0-9]+ PRs in [0-9]+ other projects/$merged PRs in $projects other projects/" \
+            README.md card.svg card-phone.svg
+
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Update the numbers on the card"
+          git push
